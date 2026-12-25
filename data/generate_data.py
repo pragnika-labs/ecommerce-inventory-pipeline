@@ -2,7 +2,13 @@ import pandas as pd
 import random
 import sqlite3
 import os
+from contextlib import closing
 from datetime import datetime, timedelta
+
+# Paths are built from this file, so the script works from any folder
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB_PATH = os.path.join(BASE_DIR, "database", "sales.db")
+CSV_PATH = os.path.join(BASE_DIR, "data", "today.csv")
 
 # Product Catalogue (20 products with prices and starting warehouse stock)
 products = [
@@ -55,95 +61,62 @@ last_names = [
     "Menon", "Goud", "Shetty", "Mehta", "Choudary"
 ]
 
+# Checks whether the sales_clean table has been created yet
+def table_exists(cursor):
+    cursor.execute("""
+                   SELECT name FROM sqlite_master
+                   WHERE type='table' AND name='sales_clean'
+                   """)
+    return cursor.fetchone() is not None
+
 # Function 1: get_next_day_number()
 # Checks the database to figure out what day we need to generate next.
+# A database error is allowed to stop the script. Quietly restarting from Day 1 would corrupt the data.
 def get_next_day_number():
-    db_path = "database/sales.db"
-
     # If no database exists, it's the first day
-    if not os.path.exists(db_path):
+    if not os.path.exists(DB_PATH):
         return 1
-    
-    conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
 
-    try:
-        # Check if the clean sales table actually exists yet
-        cursor.execute("""
-                       SELECT name FROM sqlite_master
-                       WHERE type='table' AND name='sales_clean'
-                       """)
-        table_exists = cursor.fetchone()
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        cursor = conn.cursor()
 
-        if not table_exists:
-            conn.close()
+        if not table_exists(cursor):
             return 1
-        
+
         # Find the highest day saved so far, and add 1 for today
         cursor.execute("SELECT MAX(day_number) FROM sales_clean")
         result = cursor.fetchone()[0]
-        conn.close()
 
-        if result is None:
-            return 1
-        
-        return result + 1
-    
-    except Exception as e:
-        conn.close()
-        print(f"Warning: {e}")
-        return 1
-    
-# Funtion 2: get_current_stock_levels()
-# Looks at yesterday's data to see exactly how much stock is left today.
+    return 1 if result is None else result + 1
+
+# Function 2: get_current_stock_levels()
+# Looks at the saved orders to see how much stock is left for each product.
 def get_current_stock_levels():
-    db_path = "database/sales.db"
-    
     # Default to initial stock assuming it's Day 1
     stock = {p["product_id"]: p["initial_stock"] for p in products}
 
-    if not os.path.exists(db_path):
+    if not os.path.exists(DB_PATH):
         return stock
-    
-    conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
 
-    try:
-        cursor.execute("""
-                       SELECT name FROM sqlite_master
-                       WHERE type='table' AND name='sales_clean'
-                       """)
-        
-        if not cursor.fetchone():
-            conn.close()
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        cursor = conn.cursor()
+
+        if not table_exists(cursor):
             return stock
-        
-        # Grab the leftover stock count from the absolute last day each product was sold
-        cursor.execute("""
-                       SELECT product_id, stock_remaining
-                       FROM sales_clean
-                       WHERE (product_id, day_number) IN (
-                           SELECT product_id, MAX(day_number)
-                           FROM sales_clean
-                           GROUP BY product_id
-                       )
-                       """)
-        
-        rows = cursor.fetchall()
-        conn.close()
 
-        # Update our dictionary with the actual leftovers
-        for product_id, stock_remaining in rows:
+        # Nothing is restocked in this simulation, so the lowest value is the latest stock level
+        cursor.execute("""
+                       SELECT product_id, MIN(stock_remaining)
+                       FROM sales_clean
+                       GROUP BY product_id
+                       """)
+
+        for product_id, stock_remaining in cursor.fetchall():
             stock[product_id] = stock_remaining
 
-        return stock
-    
-    except Exception as e:
-        conn.close()
-        print(f"Warning: {e}")
-        return stock
-    
-# Funtion 3: generate_day(day_number, stock_levels)
+    return stock
+
+# Function 3: generate_day(day_number, stock_levels)
 # Generates the actual random orders, does the math for lost revenue and introduces realistic messy customer data.
 def generate_day(day_number, stock_levels):
     
@@ -152,9 +125,9 @@ def generate_day(day_number, stock_levels):
     current_date = start_date + timedelta(days=day_number - 1)
     rows = []
 
-    # Create unique order IDs that don't overlap across days
-    order_num = (day_number - 1) * 50 + 1000
-    
+    # Each day gets its own block of 100 order IDs. A day has at most 60 orders, so days never overlap.
+    order_num = (day_number - 1) * 100 + 1000
+
     # Decide how many people buy something today
     num_orders = random.randint(30,60)
 
@@ -251,7 +224,8 @@ def generate_day(day_number, stock_levels):
             else:
                 city = city.upper()
 
-        #Duplicate orders
+        #Repeated order IDs: sometimes a new order wrongly gets the previous order's ID.
+        #The ETL keeps the first row for each ID (see "Known limitations" in the README).
         if len(rows)> 0 and random.random() < 0.05:
             order_num = int(rows[-1]["order_id"].split("-")[1])
 
@@ -292,7 +266,7 @@ def main():
     df = generate_day(day_number, stock_levels)
 
     # Save today's temporary raw data for the ETL pipeline to find later
-    df.to_csv("data/today.csv", index=False)
+    df.to_csv(CSV_PATH, index=False)
 
     # Print a nice summary to the terminal
     print("=" * 30)
@@ -301,7 +275,7 @@ def main():
     print(f"Date            : {df['date'].iloc[0]}")
     print(f"Revenue today   : Rs.{df['revenue'].sum():,.0f}")
     print(f"Lost revenue    : Rs.{df['lost_revenue'].sum():,.0f}")
-    print(f"Saved to: data/today.csv")
+    print("Saved to: data/today.csv")
     print("=" * 30)
 
 if __name__ == "__main__":
