@@ -1,23 +1,28 @@
 import pandas as pd
 import sqlite3
 import os
-from sqlalchemy import create_engine
+import sys
+from sqlalchemy import create_engine, inspect
 
-#Funtion 1: extract()
+# Paths are built from this file, so the script works from any folder
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB_PATH = os.path.join(BASE_DIR, "database", "sales.db").replace("\\", "/")
+CSV_PATH = os.path.join(BASE_DIR, "data", "today.csv")
+
+#Function 1: extract()
 
 def extract():
-    csv_path = "data/today.csv"
-
-    if not os.path.exists(csv_path):
+    if not os.path.exists(CSV_PATH):
         print("Error: File not found.")
         return None
     
-    df = pd.read_csv(csv_path)
+    #Read phone numbers as text. Otherwise pandas can turn 9876543210 into 9876543210.0
+    df = pd.read_csv(CSV_PATH, dtype={"customer_phone": str})
 
     print(f"Extracted {len(df)} raw rows from today.csv")
     return df
 
-#Funtion 2: transform(df)
+#Function 2: transform(df)
 
 def transform(df):
 
@@ -31,14 +36,14 @@ def transform(df):
     df["lost_sales"] = pd.to_numeric(df["lost_sales"], errors="coerce")
     df["lost_revenue"] = pd.to_numeric(df["lost_revenue"], errors="coerce")
 
-    #Removing duplicates
+    #Removing repeated order IDs (keeps the first row for each ID)
     rows_before = len(df)
-    df = df.drop_duplicates(subset=["order_id"])
+    df = df.drop_duplicates(subset=["order_id"]).copy()
     rows_after = len(df)
 
     dupes_removed = rows_before - rows_after
     if dupes_removed > 0:
-        print(f"Removed {dupes_removed} duplicate order(s)")
+        print(f"Removed {dupes_removed} row(s) with a repeated order ID")
 
     #Fix missing values
     df["customer_name"] = df["customer_name"].fillna("Unknown")
@@ -48,7 +53,7 @@ def transform(df):
     df["lost_sales"] = df["lost_sales"].fillna(0)
     df["lost_revenue"] = df["lost_revenue"].fillna(0)
 
-    #Fixing cutomer name and phone number
+    #Fixing customer name and phone number
     name_mask = df["customer_name"] != "Unknown"
     df.loc[name_mask, "customer_name"] = (df.loc[name_mask, "customer_name"]
                                      .str.strip()
@@ -87,12 +92,20 @@ def transform(df):
     return df
 
 
-#Funtion 3: load(df)
+#Function 3: load(df)
 def load(df):
-    os.makedirs("database", exist_ok=True)
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
 
     #create sqlalchemy engine
-    engine = create_engine("sqlite:///database/sales.db")
+    engine = create_engine(f"sqlite:///{DB_PATH}")
+
+    #Never load the same day twice, for example if the pipeline is run again after a crash
+    if inspect(engine).has_table("sales_clean"):
+        saved_days = set(pd.read_sql("SELECT DISTINCT day_number FROM sales_clean", engine)["day_number"])
+        already_loaded = saved_days & set(df["day_number"])
+        if already_loaded:
+            print(f"Day {sorted(already_loaded)} is already in the database - nothing loaded")
+            return
 
     df.to_sql(
         name = "sales_clean",
@@ -103,12 +116,10 @@ def load(df):
 
     print(f"Loaded {len(df)} rows into sales.db - sales_clean table")
 
-#Funtion 4: delete_csv()
+#Function 4: delete_csv()
 def delete_csv():
-    csv_path = "data/today.csv"
-    
-    if os.path.exists(csv_path):
-        os.remove(csv_path)
+    if os.path.exists(CSV_PATH):
+        os.remove(CSV_PATH)
         print("today.csv deleted")
     else:
         print("today.csv is already removed")
@@ -116,7 +127,7 @@ def delete_csv():
 
 #Function 5: verify()
 def verify():
-    conn = sqlite3.connect("database/sales.db")
+    conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
     cursor.execute("SELECT COUNT(*) FROM sales_clean")
@@ -148,7 +159,7 @@ def run_etl():
 
     if df is None:
         print("Pipeline stopped - couldn't find today.csv")
-        return
+        return False
     
     print("\n[STEP 2] TRANSFORMING")
     df = transform(df)
@@ -163,6 +174,8 @@ def run_etl():
     verify()
 
     print("\nETL PIPELINE COMPLETE")
+    return True
 
 if __name__ == "__main__":
-    run_etl()
+    #A non-zero exit code tells scheduler.py that something failed
+    sys.exit(0 if run_etl() else 1)

@@ -1,4 +1,6 @@
 import pandas as pd
+import matplotlib
+matplotlib.use("Agg")  #save charts without opening windows
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 import seaborn as sns
@@ -42,41 +44,30 @@ print("\n[1] Running proactive reorder alert check...\n")
 reorder_df = pd.read_sql(
     read_sql_file("reorder_alert.sql"), engine)
 
-critical_df = reorder_df[
-    reorder_df["alert_status"] == "REORDER NOW"].copy()
+alert_df = reorder_df[reorder_df["alert_status"] != "OK"].copy()
 
 lost_df = pd.read_sql(
     read_sql_file("lost_revenue.sql"), engine)
 
-already_stocked_out = set(lost_df["product_name"].tolist())
-
-if len(critical_df) == 0:
+if len(alert_df) == 0:
     alert_status = "ALL CLEAR"
     print("STATUS: ALL CLEAR")
     print("All products have healthy stock levels\n")
 
 else:
     alert_status = "ALERT"
-    print(f"STATUS: ALERT - {len(critical_df)} product(s) need attention\n")
+    print(f"STATUS: ALERT - {len(alert_df)} product(s) need attention\n")
 
-    for _, row in critical_df.iterrows():
-        product = row["product_name"]
+    for _, row in alert_df.iterrows():
+        print(f"[{row['alert_status']}] {row['product_name']}")
+        print(f"Current stock     : {int(row['current_stock'])} units")
+        print(f"Reorder threshold : {int(row['reorder_threshold'])} units")
 
-        if product in already_stocked_out:
-            lost_row = lost_df[lost_df["product_name"] == product]
-            lost_amount = lost_row.iloc[0]["total_lost_revenue"]
-            
-            print(f"[CRITICAL] {product}")
-            print(f"Current stock     : {int(row['current_stock'])} units")
-            print(f"Reorder threshold : {int(row['reorder_threshold'])} units")
-            print(f"Lost revenue so far: Rs.{lost_amount:,.0f}")
-            print(f"Action: Stock depleted - reorder immediately\n")
-
+        if row["alert_status"] == "CRITICAL":
+            print(f"Lost revenue so far: Rs.{row['lost_revenue_so_far']:,.0f}")
+            print("Action: Stock depleted - reorder immediately\n")
         else:
-            print(f"[WARNING] {product}")
-            print(f"Current stock     : {int(row['current_stock'])} units")
-            print(f"Reorder threshold : {int(row['reorder_threshold'])} units")
-            print(f"Action: Stock below 2-day buffer - reorder before stockout occurs\n")
+            print("Action: Stock below 2-day buffer - reorder before stockout occurs\n")
 
 #KPI SUMMARIES
 print("[2] KPI summary...")
@@ -133,8 +124,9 @@ ax.plot(daily["day_number"], daily["lost_revenue"],
         linestyle = "--", marker = "o", markersize = 4,
         label = "Lost Revenue")
 
-ax.axvline(x = 8, color = "#1A3263", linestyle = ":",
-           linewidth = 3, label = "Viral Spike Day 8")
+if day_number >= 8:
+    ax.axvline(x = 8, color = "#1A3263", linestyle = ":",
+               linewidth = 3, label = "Viral Spike Day 8")
 
 ax.set_xlim(1, day_number + 0.5)
 
@@ -203,6 +195,7 @@ for bar in bars:
 ax.set_title("Revenue by City",
              fontsize = 13, fontweight = "bold")
 ax.set_xlabel("Revenue (Rs.)")
+ax.xaxis.set_major_locator(mticker.MaxNLocator(6))
 ax.xaxis.set_major_formatter(
     mticker.FuncFormatter(lambda x, _: f"Rs.{x:,.0f}"))
 plt.tight_layout()
@@ -233,6 +226,7 @@ if len(lost_df) > 0:
     ax.set_title("Lost Revenue by Product (Stockout Impact)",
                  fontsize = 13, fontweight = "bold")
     ax.set_xlabel("Lost Revenue (Rs.)")
+    ax.xaxis.set_major_locator(mticker.MaxNLocator(5))
     ax.xaxis.set_major_formatter(
         mticker.FuncFormatter(lambda x, _: f"Rs.{x:,.0f}"))
     plt.tight_layout()
@@ -259,25 +253,19 @@ with open(report_path, "w") as f:
 
     f.write(f"ALERT STATUS: {alert_status}\n\n")
 
-    if len(critical_df) > 0:
+    if len(alert_df) > 0:
         f.write("PRODUCTS NEEDING REORDER\n")
         f.write("-" * 30 + "\n")
 
-        for _, row in critical_df.iterrows():
-            product = row["product_name"]
-            if product in already_stocked_out:
-                lost_row = lost_df[lost_df["product_name"] == product]
-                lost_amount = lost_row.iloc[0]["total_lost_revenue"]
-                
-                f.write(f"[CRITICAL] {product}\n")
-                f.write(f"Current stock     : {int(row['current_stock'])}\n")
-                f.write(f"Reorder threshold : {int(row['reorder_threshold'])}\n")
-                f.write(f"Lost so far       : Rs.{lost_amount:,.0f}\n\n")
-            
-            else:
-                f.write(f"[WARNING] {product}\n")
-                f.write(f"Current stock     : {int(row['current_stock'])}\n")
-                f.write(f"Reorder threshold : {int(row['reorder_threshold'])}\n\n")
+        for _, row in alert_df.iterrows():
+            f.write(f"[{row['alert_status']}] {row['product_name']}\n")
+            f.write(f"Current stock     : {int(row['current_stock'])}\n")
+            f.write(f"Reorder threshold : {int(row['reorder_threshold'])}\n")
+
+            if row["alert_status"] == "CRITICAL":
+                f.write(f"Lost so far       : Rs.{row['lost_revenue_so_far']:,.0f}\n")
+
+            f.write("\n")
 
     f.write("KPI SUMMARY\n")
     f.write("-" * 30 + "\n")
@@ -286,14 +274,14 @@ with open(report_path, "w") as f:
     f.write(f"Total lost revenue  : Rs.{total_lost:,.0f}\n")
     f.write(f"Top city            : {top_city}\n")
     f.write(f"Days of data        : {day_number}\n\n")
-    f.write(f"Charts saved to:\n")
+    f.write("Charts saved to:\n")
     f.write(f"analysis/auto_charts/day_{day_number:02d}/\n")
 
 print(f"Saved {report_name}")
 
 print()
 print("=" * 50)
-print(f"REPORT COMPLETE")
+print("REPORT COMPLETE")
 print(f"Status  : {alert_status}")
 print(f"Charts  : analysis/auto_charts/day_{day_number:02d}/")
 print(f"Report  : analysis/reports/{report_name}")
