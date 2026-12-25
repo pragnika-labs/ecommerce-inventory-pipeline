@@ -3,6 +3,10 @@ import time
 import subprocess
 import sqlite3
 import os
+import sys
+
+#Run from the project folder, whatever folder the script was started in
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
 target_days = 30
 
@@ -16,31 +20,28 @@ def get_current_day():
     cursor = conn.cursor()
 
     try:
-
         cursor.execute("""
                        SELECT name FROM sqlite_master
                        WHERE type='table' AND name='sales_clean'
                        """)
         
         if not cursor.fetchone():
-            conn.close()
             return 0
         
         cursor.execute("SELECT MAX(day_number) FROM sales_clean")
         result = cursor.fetchone()[0]
-        conn.close()
 
         return result if result is not None else 0
-    
-    except:
+
+    finally:
         conn.close()
-        return 0
-    
+
+#Runs one simulated day. If a step fails, the scheduler stops instead of retrying forever.
 def daily_pipeline():
     current_day = get_current_day()
     if current_day >= target_days:
-        print(f"[SCHEDULER] All {target_days} day complete - press Ctrl+C to stop")
-        return
+        print(f"[SCHEDULER] All {target_days} days complete")
+        return schedule.clear()
     print()
     print("-"*35)
     print(f"[SCHEDULER] Starting day {current_day + 1} of {target_days}")
@@ -49,27 +50,31 @@ def daily_pipeline():
 
     print("[STEP 1] Running generate_data.py....")
     print()
-    result_generate = subprocess.run(["python", "data/generate_data.py"])
+    result_generate = subprocess.run([sys.executable, "data/generate_data.py"])
 
     if result_generate.returncode != 0:
         print("[ERROR] generate_data.py failed")
-        return
+        sys.exit(1)
     
     if not os.path.exists("data/today.csv"):
         print("[ERROR] today.csv not found")
-        return
+        sys.exit(1)
     
     print("\n[STEP 2] Running etl_pipeline.py...\n")
-    result_etl = subprocess.run(["python", "pipeline/etl_pipeline.py"])
+    result_etl = subprocess.run([sys.executable, "pipeline/etl_pipeline.py"])
 
     if result_etl.returncode != 0:
         print("[ERROR] etl_pipeline.py failed")
-        return
+        sys.exit(1)
 
     new_day = get_current_day()
     if new_day % 5 == 0:
-            print(f"\n[SCHEDULER] Day {new_day} - Running analysis...")
-            subprocess.run(["python", "pipeline/analysis_report.py"])
+        print(f"\n[SCHEDULER] Day {new_day} - Running analysis...")
+        result_analysis = subprocess.run([sys.executable, "pipeline/analysis_report.py"])
+
+        if result_analysis.returncode != 0:
+            print("[ERROR] analysis_report.py failed")
+            sys.exit(1)
     
     print()
     print(f"[SCHEDULER] Day {new_day} of {target_days} complete")
@@ -77,8 +82,8 @@ def daily_pipeline():
     if new_day >= target_days:
         print()
         print("-"*30)
-        print(f"All {target_days} complete")
-        print("Press Ctrl+C to stop the scheduler")
+        print(f"All {target_days} days complete")
+        schedule.clear()
     else:
         remaining = target_days - new_day
         print(f"[SCHEDULER] {remaining} days remaining")
@@ -99,6 +104,7 @@ print("[SCHEDULER] Press Ctrl+C to stop\n")
 daily_pipeline()
 
 
-while True:
+#The job list is cleared after the last day, which ends this loop
+while schedule.get_jobs():
     schedule.run_pending()
     time.sleep(1)
