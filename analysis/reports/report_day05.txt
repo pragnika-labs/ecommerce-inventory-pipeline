@@ -9,7 +9,7 @@ ALERT STATUS: ALL CLEAR
 KPI SUMMARY
 ------------------------------
 Total revenue       : Rs.949,042
-Total orders        : 194
+Total orders        : 196
 Total lost revenue  : Rs.0
 Top city            : Hyderabad
 Days of data        : 5

@@ -10,17 +10,21 @@ PRODUCTS NEEDING REORDER
 ------------------------------
 [CRITICAL] Wireless Earbuds
 Current stock     : 0
-Reorder threshold : 30
+Reorder threshold : 60
 Lost so far       : Rs.400,218
+
+[WARNING] Face Serum
+Current stock     : 22
+Reorder threshold : 25
 
 [WARNING] Creatine Powder
 Current stock     : 2
-Reorder threshold : 12
+Reorder threshold : 24
 
 KPI SUMMARY
 ------------------------------
 Total revenue       : Rs.3,149,984
-Total orders        : 593
+Total orders        : 607
 Total lost revenue  : Rs.400,218
 Top city            : Hyderabad
 Days of data        : 15

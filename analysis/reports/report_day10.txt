@@ -10,13 +10,13 @@ PRODUCTS NEEDING REORDER
 ------------------------------
 [CRITICAL] Wireless Earbuds
 Current stock     : 0
-Reorder threshold : 28
+Reorder threshold : 84
 Lost so far       : Rs.345,243
 
 KPI SUMMARY
 ------------------------------
 Total revenue       : Rs.2,217,576
-Total orders        : 386
+Total orders        : 388
 Total lost revenue  : Rs.345,243
 Top city            : Hyderabad
 Days of data        : 10

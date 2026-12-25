@@ -83,18 +83,18 @@ Current stock     : 0
 Reorder threshold : 21
 Lost so far       : Rs.499
 
-[WARNING] Headphones
-Current stock     : 5
-Reorder threshold : 18
-
 [WARNING] Wireless Mouse
 Current stock     : 6
 Reorder threshold : 22
 
+[WARNING] Headphones
+Current stock     : 5
+Reorder threshold : 18
+
 KPI SUMMARY
 ------------------------------
 Total revenue       : Rs.5,127,676
-Total orders        : 1,207
+Total orders        : 1,234
 Total lost revenue  : Rs.1,586,704
 Top city            : Hyderabad
 Days of data        : 30
